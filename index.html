@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>Кубический мир</title>
+<style>
+*{box-sizing:border-box}html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#87ceeb;font-family:system-ui,Arial;touch-action:none}
+canvas{display:block}#hud{position:fixed;inset:0;pointer-events:none;color:white;text-shadow:0 2px 3px #222}
+#top{position:absolute;top:10px;left:10px;right:10px;display:flex;justify-content:space-between;gap:8px;align-items:flex-start}
+.panel{background:#14202acc;border:1px solid #ffffff55;border-radius:12px;padding:8px 11px;font-size:13px;backdrop-filter:blur(5px)}
+button{border:1px solid #ffffff88;background:#263746dd;color:white;border-radius:12px;padding:10px 12px;font-weight:700;font-size:13px;pointer-events:auto}
+#cross{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);font-size:24px;font-weight:300}
+#bottom{position:absolute;left:10px;right:10px;bottom:12px;display:flex;justify-content:space-between;align-items:flex-end}
+#move{display:grid;grid-template-columns:46px 46px 46px;grid-template-rows:42px 42px 42px;gap:4px;pointer-events:auto}
+#move button{padding:0;font-size:19px;opacity:.88}
+#move .up{grid-column:2;grid-row:1}#move .left{grid-column:1;grid-row:2}#move .down{grid-column:2;grid-row:2}#move .right{grid-column:3;grid-row:2}
+#actions{display:flex;flex-direction:column;gap:7px;align-items:flex-end;pointer-events:auto}
+#actions .row{display:flex;gap:7px}
+#actions button{min-width:72px;min-height:43px}
+#hotbar{position:absolute;bottom:116px;left:50%;transform:translateX(-50%);display:flex;gap:4px;pointer-events:auto}
+.slot{width:38px;height:38px;padding:3px;border:2px solid #ffffff77;border-radius:7px;background:#18222dcc;font-size:10px}
+.slot.active{border:3px solid #ffe36b;background:#43515dcc}
+#lookhint{position:absolute;top:62px;left:50%;transform:translateX(-50%);font-size:11px;opacity:.8;white-space:nowrap}
+#toast{position:absolute;top:95px;left:50%;transform:translateX(-50%);font-size:13px;background:#17212dcc;border-radius:9px;padding:6px 10px;opacity:0;transition:opacity .2s}
+@media(min-width:800px){#move button{width:52px;height:48px}#hotbar{bottom:18px}#lookhint{top:auto;bottom:70px}}
+</style>
+</head>
+<body>
+<div id="hud">
+ <div id="top">
+  <div class="panel"><b>КУБИЧЕСКИЙ МИР</b><br><span id="mode">Выживание</span> · ❤️ <span id="hp">10</span><br>Блоки: <span id="count">20</span></div>
+  <button id="switch">Режим: Выживание</button>
+ </div>
+ <div id="cross">+</div><div id="lookhint">Проводи пальцем по экрану, чтобы осматриваться</div><div id="toast"></div>
+ <div id="hotbar"></div>
+ <div id="bottom">
+  <div id="move">
+   <button class="up" data-move="forward">▲</button><button class="left" data-move="left">◀</button>
+   <button class="down" data-move="back">▼</button><button class="right" data-move="right">▶</button>
+  </div>
+  <div id="actions">
+   <div class="row"><button id="jump">ПРЫЖОК</button><button id="break">ЛОМАТЬ</button></div>
+   <button id="place">ПОСТАВИТЬ БЛОК</button>
+  </div>
+ </div>
+</div>
+<script type="module">
+import * as THREE from 'https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js';
+const scene=new THREE.Scene();scene.background=new THREE.Color(0x87ceeb);scene.fog=new THREE.Fog(0x87ceeb,18,48);
+const camera=new THREE.PerspectiveCamera(75,innerWidth/innerHeight,.1,100);camera.rotation.order='YXZ';
+const renderer=new THREE.WebGLRenderer({antialias:false});renderer.setSize(innerWidth,innerHeight);renderer.setPixelRatio(Math.min(devicePixelRatio,1.6));renderer.shadowMap.enabled=false;document.body.appendChild(renderer.domElement);
+scene.add(new THREE.HemisphereLight(0xffffff,0x71804c,2));
+const sun=new THREE.DirectionalLight(0xffffff,1.2);sun.position.set(-8,16,7);scene.add(sun);
+// Небольшие процедурные пиксельные текстуры: работают без отдельных файлов.
+function pixelTexture(base, specks, seed){
+ const c=document.createElement('canvas');c.width=c.height=32;const g=c.getContext('2d');
+ g.fillStyle=base;g.fillRect(0,0,32,32);let n=seed;
+ for(let i=0;i<115;i++){n=(n*1664525+1013904223)>>>0;const x=n%32;n=(n*1664525+1013904223)>>>0;const y=n%32;n=(n*1664525+1013904223)>>>0;g.globalAlpha=.18+(n%55)/100;g.fillStyle=specks[n%specks.length];g.fillRect(x,y,1+(n%3),1+(n%3));}
+ g.globalAlpha=1;const t=new THREE.CanvasTexture(c);t.magFilter=THREE.NearestFilter;t.minFilter=THREE.NearestMipmapNearestFilter;t.colorSpace=THREE.SRGBColorSpace;return t;
+}
+const mats={
+ grass:new THREE.MeshLambertMaterial({map:pixelTexture('#579b35',['#79b84b','#376f2b','#a0c85a'],1)}),
+ dirt:new THREE.MeshLambertMaterial({map:pixelTexture('#80502e',['#a16a3b','#603b27','#bd8650'],2)}),
+ stone:new THREE.MeshLambertMaterial({map:pixelTexture('#858585',['#aaa','#666','#c2c2c2'],3)}),
+ wood:new THREE.MeshLambertMaterial({map:pixelTexture('#93602f',['#b47a3e','#70451f','#d19a55'],4)}),
+ leaves:new THREE.MeshLambertMaterial({map:pixelTexture('#32843a',['#54a94a','#1d642d','#77b94c'],5)}),
+ sand:new THREE.MeshLambertMaterial({map:pixelTexture('#d6c17a',['#eee0a1','#bba45f','#f3dfa0'],6)})
+};
+const geo=new THREE.BoxGeometry(1,1,1), blocks=new Map(), meshes=[];
+const key=(x,y,z)=>`${x},${y},${z}`;
+function addBlock(x,y,z,type='grass'){
+ const k=key(x,y,z);if(blocks.has(k))return;
+ const m=new THREE.Mesh(geo,mats[type]||mats.grass);m.position.set(x,y,z);m.userData={x,y,z,type};scene.add(m);blocks.set(k,m);meshes.push(m);
+}
+function removeBlock(x,y,z){const k=key(x,y,z),m=blocks.get(k);if(m){scene.remove(m);blocks.delete(k);const i=meshes.indexOf(m);if(i>=0)meshes.splice(i,1);}}
+for(let x=-13;x<=13;x++)for(let z=-13;z<=13;z++){
+ const h=Math.floor(1+Math.sin(x*.42)*.65+Math.cos(z*.38)*.55);
+ for(let y=-2;y<=h;y++)addBlock(x,y,z,y===h?'grass':y>=h-2?'dirt':'stone');
+ if((x*7+z*11)%37===0&&Math.abs(x)>2&&Math.abs(z)>2){
+  for(let y=h+1;y<=h+3;y++)addBlock(x,y,z,'wood');
+  for(let dx=-1;dx<=1;dx++)for(let dz=-1;dz<=1;dz++)for(let dy=2;dy<=4;dy++)if(Math.abs(dx)+Math.abs(dz)+(dy===4?1:0)<4)addBlock(x+dx,h+dy,z+dz,'leaves');
+ }
+}
+const player={x:0,y:4,z:5,vy:0,onGround:false,yaw:0,pitch:0};
+// Сохраняем прежнюю высоту камеры; блоки не дают персонажу/камере проходить сквозь себя.
+const PLAYER_RADIUS=.28, PLAYER_HEIGHT=1.8, EYE_HEIGHT=1.62;camera.position.set(player.x,player.y,player.z);
+let creative=false,hp=10,inventory=20,selected='dirt';const types=['dirt','stone','wood','leaves','sand'];
+const hotbar=document.getElementById('hotbar');
+types.forEach((t,i)=>{const b=document.createElement('button');b.className='slot'+(i===0?' active':'');b.textContent=['Земля','Камень','Дерево','Листва','Песок'][i];b.onclick=()=>{selected=t;document.querySelectorAll('.slot').forEach(x=>x.classList.remove('active'));b.classList.add('active')};hotbar.appendChild(b)});
+function toast(s){const el=document.getElementById('toast');el.textContent=s;el.style.opacity=1;clearTimeout(toast.t);toast.t=setTimeout(()=>el.style.opacity=0,1300)}
+function updateHud(){document.getElementById('mode').textContent=creative?'Творческий':'Выживание';document.getElementById('switch').textContent='Режим: '+(creative?'Творческий':'Выживание');document.getElementById('hp').textContent=hp;document.getElementById('count').textContent=inventory}
+document.getElementById('switch').onclick=()=>{creative=!creative;updateHud();toast(creative?'Творческий режим включён':'Режим выживания включён')};
+const ray=new THREE.Raycaster();
+function target(){camera.updateMatrixWorld();ray.setFromCamera(new THREE.Vector2(0,0),camera);return ray.intersectObjects(meshes,false).find(h=>h.distance<6)}
+document.getElementById('break').onclick=()=>{const h=target();if(!h){toast('Подойди ближе к блоку');return}const p=h.object.position;removeBlock(p.x,p.y,p.z);if(!creative)inventory++;updateHud()};
+document.getElementById('place').onclick=()=>{const h=target();if(!h){toast('Наведи на грань блока');return}if(!creative&&inventory<=0){toast('Нет блоков!');return}const n=h.face.normal.clone().transformDirection(h.object.matrixWorld);const p=h.object.position.clone().add(n);if(Math.abs(p.x-player.x)<.8&&Math.abs(p.z-player.z)<.8&&p.y>player.y-1.7&&p.y<player.y+.5){toast('Здесь нельзя поставить блок');return}addBlock(Math.round(p.x),Math.round(p.y),Math.round(p.z),selected);if(!creative)inventory--;updateHud()};
+const held={};document.querySelectorAll('[data-move]').forEach(b=>{const v=b.dataset.move;b.addEventListener('pointerdown',e=>{e.preventDefault();held[v]=true;b.setPointerCapture(e.pointerId)});['pointerup','pointercancel','lostpointercapture'].forEach(ev=>b.addEventListener(ev,()=>held[v]=false))});
+let jumpQueued=false;document.getElementById('jump').onclick=()=>jumpQueued=true;
+let lookPointer=null,lastX=0,lastY=0;
+renderer.domElement.addEventListener('pointerdown',e=>{lookPointer=e.pointerId;lastX=e.clientX;lastY=e.clientY;renderer.domElement.setPointerCapture(e.pointerId)});
+renderer.domElement.addEventListener('pointermove',e=>{if(lookPointer!==e.pointerId)return;const dx=e.clientX-lastX,dy=e.clientY-lastY;lastX=e.clientX;lastY=e.clientY;player.yaw-=dx*.005;player.pitch=Math.max(-1.45,Math.min(1.45,player.pitch-dy*.005))});
+renderer.domElement.addEventListener('pointerup',e=>{if(lookPointer===e.pointerId)lookPointer=null});
+const clock=new THREE.Clock();
+function overlapsBlock(px,feet,pz,b){
+ return Math.abs(px-b.x)<PLAYER_RADIUS+.5 && Math.abs(pz-b.z)<PLAYER_RADIUS+.5 && feet<b.y+.5 && feet+PLAYER_HEIGHT>b.y-.5;
+}
+function collides(px,feet,pz){for(const b of blocks.values())if(overlapsBlock(px,feet,pz,b))return true;return false;}
+function floorBelow(px,feet,pz){let best=-Infinity;for(const b of blocks.values()){
+  if(Math.abs(px-b.position.x)<PLAYER_RADIUS+.5 && Math.abs(pz-b.position.z)<PLAYER_RADIUS+.5){const top=b.position.y+.5;if(top<=feet+.08&&top>best)best=top;}
+ }return best;}
+function animate(){requestAnimationFrame(animate);const dt=Math.min(clock.getDelta(),.035);
+ const forward=(held.forward?1:0)-(held.back?1:0),side=(held.right?1:0)-(held.left?1:0);
+ const speed=creative?6:4.3,dir=new THREE.Vector3(-Math.sin(player.yaw),0,-Math.cos(player.yaw)),right=new THREE.Vector3(Math.cos(player.yaw),0,-Math.sin(player.yaw));
+ const move=dir.multiplyScalar(forward).add(right.multiplyScalar(side));if(move.length()>0)move.normalize().multiplyScalar(speed*dt);
+ let feet=player.y-EYE_HEIGHT;
+ // Раздельная проверка осей не даёт застревать в углах и проходить сквозь блоки.
+ const nx=player.x+move.x;if(!collides(nx,feet,player.z))player.x=nx;
+ const nz=player.z+move.z;if(!collides(player.x,feet,nz))player.z=nz;
+ if(jumpQueued&&player.onGround){player.vy=7;player.onGround=false}jumpQueued=false;
+ const oldFeet=feet;player.vy-=20*dt;let nextFeet=feet+player.vy*dt;player.onGround=false;
+ if(player.vy<=0){
+   const landing=floorBelow(player.x,oldFeet,player.z);
+   if(landing>-Infinity&&nextFeet<=landing&&oldFeet>=landing-.12){nextFeet=landing;player.vy=0;player.onGround=true;}
+ }else{
+   // Потолок: останавливаем прыжок, не позволяя голове войти в блок.
+   const head=nextFeet+PLAYER_HEIGHT;
+   for(const b of blocks.values())if(Math.abs(player.x-b.position.x)<PLAYER_RADIUS+.5&&Math.abs(player.z-b.position.z)<PLAYER_RADIUS+.5){const bottom=b.position.y-.5;if(head>bottom&&oldFeet+PLAYER_HEIGHT<=bottom+.08){nextFeet=bottom-PLAYER_HEIGHT;player.vy=0;break;}}
+ }
+ feet=nextFeet;
+ if(collides(player.x,feet,player.z)){const safe=floorBelow(player.x,oldFeet,player.z);if(safe>-Infinity){feet=safe;player.vy=0;player.onGround=true;}}
+ if(feet< -8){player.x=0;player.z=5;feet=2.5;player.vy=0;if(!creative){hp=Math.max(0,hp-1);if(hp===0)hp=10;updateHud()}}
+ player.y=feet+EYE_HEIGHT;camera.position.set(player.x,player.y,player.z);camera.rotation.set(player.pitch,player.yaw,0);
+ renderer.render(scene,camera)}
+animate();addEventListener('resize',()=>{camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight)});
+updateHud();
+</script>
+</body></html>
